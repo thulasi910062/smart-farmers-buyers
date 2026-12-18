@@ -1,0 +1,701 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.phone_number != null
+      );
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'thulasi910062@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts == request.time;
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptNumber(data, key) {
+      return !(key in data) || (data[key] is number && data[key] >= 0 && data[key] <= 100000000);
+    }
+
+    // --- Validation Blueprints ---
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'role', 'displayName', 'language', 'onboardingComplete', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'role', 'displayName', 'language', 'onboardingComplete', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.role in ['farmer', 'buyer', 'admin']
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
+        && data.language in ['en', 'te', 'hi', 'ta', 'kn', 'ml']
+        && data.onboardingComplete is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateContact(data) {
+      return data.keys().hasAll(['ownerId', 'phone', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'phone', 'email', 'fullAddress', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 20
+        && isOptString(data, 'email', 160)
+        && isOptString(data, 'fullAddress', 300)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPhoneIndex(data) {
+      return data.keys().hasAll(['ownerId', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFarmerProfile(data) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'farmName', 'district', 'state', 'totalAcres', 'farmingMethod', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'displayName', 'farmName', 'village', 'district', 'state', 'totalAcres', 'farmingMethod', 'primaryCrops', 'publicPhone', 'publicAddress', 'bio', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
+        && data.farmName is string && data.farmName.size() >= 2 && data.farmName.size() <= 140
+        && isOptString(data, 'village', 100)
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 100
+        && data.state is string && data.state.size() >= 2 && data.state.size() <= 100
+        && data.totalAcres is number && data.totalAcres >= 0 && data.totalAcres <= 100000
+        && data.farmingMethod in ['conventional', 'organic', 'natural', 'integrated']
+        && isOptString(data, 'primaryCrops', 300)
+        && isOptString(data, 'publicPhone', 24)
+        && isOptString(data, 'publicAddress', 300)
+        && isOptString(data, 'bio', 600)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBuyerProfile(data) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'businessName', 'buyerType', 'district', 'state', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'displayName', 'businessName', 'buyerType', 'district', 'state', 'purchasePurpose', 'preferredCrops', 'publicPhone', 'publicAddress', 'bio', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
+        && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 140
+        && data.buyerType in ['wholesaler', 'retailer', 'processor', 'exporter', 'fpo', 'household']
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 100
+        && data.state is string && data.state.size() >= 2 && data.state.size() <= 100
+        && isOptString(data, 'purchasePurpose', 300)
+        && isOptString(data, 'preferredCrops', 300)
+        && isOptString(data, 'publicPhone', 24)
+        && isOptString(data, 'publicAddress', 300)
+        && isOptString(data, 'bio', 600)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLand(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'acres', 'soilType', 'waterSource', 'irrigationType', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'acres', 'soilType', 'waterSource', 'irrigationType', 'district', 'village', 'soilPh', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.acres is number && data.acres > 0 && data.acres <= 100000
+        && data.soilType is string && data.soilType.size() <= 80
+        && data.waterSource is string && data.waterSource.size() <= 80
+        && data.irrigationType is string && data.irrigationType.size() <= 80
+        && isOptString(data, 'district', 100)
+        && isOptString(data, 'village', 100)
+        && isOptNumber(data, 'soilPh')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCrop(data) {
+      return data.keys().hasAll(['ownerId', 'cropName', 'stage', 'sowingDate', 'expectedHarvestDate', 'areaAcres', 'healthStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'landId', 'cropName', 'variety', 'stage', 'sowingDate', 'expectedHarvestDate', 'areaAcres', 'expectedYieldKg', 'healthStatus', 'notes', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && isOptString(data, 'landId', 128)
+        && data.cropName is string && data.cropName.size() >= 2 && data.cropName.size() <= 100
+        && isOptString(data, 'variety', 100)
+        && data.stage in ['land_prep', 'sowing', 'vegetative', 'flowering', 'fruiting', 'harvesting', 'post_harvest', 'sold']
+        && data.sowingDate is string && data.sowingDate.size() <= 30
+        && data.expectedHarvestDate is string && data.expectedHarvestDate.size() <= 30
+        && data.areaAcres is number && data.areaAcres > 0 && data.areaAcres <= 100000
+        && isOptNumber(data, 'expectedYieldKg')
+        && data.healthStatus in ['healthy', 'watch', 'needs_attention']
+        && isOptString(data, 'notes', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSoilReport(data) {
+      return data.keys().hasAll(['ownerId', 'soilType', 'ph', 'nitrogen', 'phosphorus', 'potassium', 'testedDate', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'landName', 'soilType', 'ph', 'nitrogen', 'phosphorus', 'potassium', 'organicCarbon', 'aiSummary', 'testedDate', 'createdAt'])
+        && isValidId(data.ownerId)
+        && isOptString(data, 'landName', 120)
+        && data.soilType is string && data.soilType.size() <= 80
+        && data.ph is number && data.ph >= 0 && data.ph <= 14
+        && data.nitrogen is number && data.nitrogen >= 0 && data.nitrogen <= 10000
+        && data.phosphorus is number && data.phosphorus >= 0 && data.phosphorus <= 10000
+        && data.potassium is number && data.potassium >= 0 && data.potassium <= 10000
+        && isOptNumber(data, 'organicCarbon')
+        && isOptString(data, 'aiSummary', 4000)
+        && data.testedDate is string && data.testedDate.size() <= 30
+        && data.createdAt is timestamp;
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll(['ownerId', 'cropName', 'category', 'amount', 'date', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'cropName', 'category', 'description', 'amount', 'date', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.cropName is string && data.cropName.size() <= 100
+        && data.category in ['seeds', 'fertilizer', 'pesticides', 'labor', 'irrigation', 'machinery', 'transport', 'other']
+        && isOptString(data, 'description', 240)
+        && data.amount is number && data.amount >= 0 && data.amount <= 100000000
+        && data.date is string && data.date.size() <= 30
+        && data.createdAt is timestamp;
+    }
+
+    function isValidListing(data) {
+      return data.keys().hasAll(['farmerId', 'farmerName', 'cropName', 'category', 'quantityKg', 'pricePerKg', 'district', 'state', 'expectedHarvestDate', 'qualityGrade', 'organic', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['farmerId', 'farmerName', 'cropName', 'variety', 'category', 'quantityKg', 'pricePerKg', 'district', 'state', 'expectedHarvestDate', 'qualityGrade', 'organic', 'imageKey', 'description', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.farmerId)
+        && data.farmerName is string && data.farmerName.size() >= 2 && data.farmerName.size() <= 120
+        && data.cropName is string && data.cropName.size() >= 2 && data.cropName.size() <= 100
+        && isOptString(data, 'variety', 100)
+        && data.category in ['grains', 'vegetables', 'spices', 'fruits', 'pulses', 'oilseeds', 'commercial']
+        && data.quantityKg is number && data.quantityKg > 0 && data.quantityKg <= 10000000
+        && data.pricePerKg is number && data.pricePerKg > 0 && data.pricePerKg <= 100000
+        && data.district is string && data.district.size() <= 100
+        && data.state is string && data.state.size() <= 100
+        && data.expectedHarvestDate is string && data.expectedHarvestDate.size() <= 30
+        && data.qualityGrade in ['A+', 'A', 'B']
+        && data.organic is bool
+        && isOptString(data, 'imageKey', 60)
+        && isOptString(data, 'description', 800)
+        && data.status in ['active', 'reserved', 'sold', 'archived']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBuyerRequirement(data) {
+      return data.keys().hasAll(['buyerId', 'businessName', 'cropName', 'quantityKg', 'maxPricePerKg', 'deliveryLocation', 'neededByDate', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['buyerId', 'businessName', 'cropName', 'quantityKg', 'maxPricePerKg', 'deliveryLocation', 'neededByDate', 'notes', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.buyerId)
+        && data.businessName is string && data.businessName.size() <= 140
+        && data.cropName is string && data.cropName.size() <= 100
+        && data.quantityKg is number && data.quantityKg > 0 && data.quantityKg <= 10000000
+        && data.maxPricePerKg is number && data.maxPricePerKg > 0 && data.maxPricePerKg <= 100000
+        && data.deliveryLocation is string && data.deliveryLocation.size() <= 160
+        && data.neededByDate is string && data.neededByDate.size() <= 30
+        && isOptString(data, 'notes', 600)
+        && data.status in ['open', 'fulfilled', 'closed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOffer(data) {
+      return data.keys().hasAll(['listingId', 'cropName', 'farmerId', 'farmerName', 'buyerId', 'buyerName', 'quantityKg', 'pricePerKg', 'totalAmount', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['listingId', 'cropName', 'farmerId', 'farmerName', 'buyerId', 'buyerName', 'quantityKg', 'pricePerKg', 'transportEstimate', 'totalAmount', 'message', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.listingId)
+        && data.cropName is string && data.cropName.size() <= 100
+        && isValidId(data.farmerId)
+        && data.farmerName is string && data.farmerName.size() <= 120
+        && isValidId(data.buyerId)
+        && data.buyerName is string && data.buyerName.size() <= 140
+        && data.quantityKg is number && data.quantityKg > 0 && data.quantityKg <= 10000000
+        && data.pricePerKg is number && data.pricePerKg > 0 && data.pricePerKg <= 100000
+        && isOptNumber(data, 'transportEstimate')
+        && data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 1000000000
+        && isOptString(data, 'message', 600)
+        && data.status in ['pending', 'countered', 'accepted', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVideoCall(data) {
+      return data.keys().hasAll(['farmerId', 'buyerId', 'cropName', 'scheduledFor', 'roomCode', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['farmerId', 'buyerId', 'requesterName', 'cropName', 'scheduledFor', 'roomCode', 'notes', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.farmerId)
+        && isValidId(data.buyerId)
+        && isOptString(data, 'requesterName', 120)
+        && data.cropName is string && data.cropName.size() <= 100
+        && data.scheduledFor is string && data.scheduledFor.size() <= 40
+        && data.roomCode is string && data.roomCode.size() <= 40
+        && isOptString(data, 'notes', 400)
+        && data.status in ['requested', 'confirmed', 'completed', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAgreement(data) {
+      return data.keys().hasAll(['cropName', 'farmerId', 'farmerName', 'buyerId', 'buyerName', 'quantityKg', 'pricePerKg', 'totalAmount', 'advanceAmount', 'deliveryDate', 'deliveryLocation', 'farmerAccepted', 'buyerAccepted', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['offerId', 'cropName', 'farmerId', 'farmerName', 'buyerId', 'buyerName', 'quantityKg', 'pricePerKg', 'totalAmount', 'advanceAmount', 'deliveryDate', 'deliveryLocation', 'terms', 'farmerAccepted', 'buyerAccepted', 'status', 'createdAt', 'updatedAt'])
+        && isOptString(data, 'offerId', 128)
+        && data.cropName is string && data.cropName.size() <= 100
+        && isValidId(data.farmerId)
+        && data.farmerName is string && data.farmerName.size() <= 120
+        && isValidId(data.buyerId)
+        && data.buyerName is string && data.buyerName.size() <= 140
+        && data.quantityKg is number && data.quantityKg > 0 && data.quantityKg <= 10000000
+        && data.pricePerKg is number && data.pricePerKg > 0 && data.pricePerKg <= 100000
+        && data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 1000000000
+        && data.advanceAmount is number && data.advanceAmount >= 0 && data.advanceAmount <= 1000000000
+        && data.deliveryDate is string && data.deliveryDate.size() <= 30
+        && data.deliveryLocation is string && data.deliveryLocation.size() <= 160
+        && isOptString(data, 'terms', 1200)
+        && data.farmerAccepted is bool
+        && data.buyerAccepted is bool
+        && data.status in ['draft', 'awaiting_signatures', 'active', 'completed', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['agreementId', 'farmerId', 'buyerId', 'cropName', 'amount', 'method', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['agreementId', 'farmerId', 'buyerId', 'cropName', 'amount', 'method', 'referenceNote', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.agreementId)
+        && isValidId(data.farmerId)
+        && isValidId(data.buyerId)
+        && data.cropName is string && data.cropName.size() <= 100
+        && data.amount is number && data.amount > 0 && data.amount <= 1000000000
+        && data.method in ['upi', 'neft', 'bank_escrow']
+        && isOptString(data, 'referenceNote', 200)
+        && data.status in ['awaiting_gateway', 'pending_verification', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['farmerId', 'farmerName', 'buyerId', 'buyerName', 'cropName', 'quantityKg', 'totalAmount', 'deliveryDate', 'trackingStep', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['agreementId', 'farmerId', 'farmerName', 'buyerId', 'buyerName', 'cropName', 'quantityKg', 'totalAmount', 'deliveryDate', 'deliveryLocation', 'trackingStep', 'notes', 'createdAt', 'updatedAt'])
+        && isOptString(data, 'agreementId', 128)
+        && isValidId(data.farmerId)
+        && data.farmerName is string && data.farmerName.size() <= 120
+        && isValidId(data.buyerId)
+        && data.buyerName is string && data.buyerName.size() <= 140
+        && data.cropName is string && data.cropName.size() <= 100
+        && data.quantityKg is number && data.quantityKg > 0 && data.quantityKg <= 10000000
+        && data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 1000000000
+        && data.deliveryDate is string && data.deliveryDate.size() <= 30
+        && isOptString(data, 'deliveryLocation', 160)
+        && data.trackingStep in ['confirmed', 'harvesting', 'packed', 'in_transit', 'delivered']
+        && isOptString(data, 'notes', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['recipientId', 'title', 'message', 'category', 'read', 'createdAt'])
+        && data.keys().hasOnly(['recipientId', 'title', 'message', 'category', 'linkPath', 'read', 'createdAt'])
+        && isValidId(data.recipientId)
+        && data.title is string && data.title.size() <= 120
+        && data.message is string && data.message.size() <= 400
+        && data.category in ['offer', 'agreement', 'order', 'call', 'advisory', 'system']
+        && isOptString(data, 'linkPath', 160)
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidContactMessage(data) {
+      return data.keys().hasAll(['name', 'subject', 'message', 'status', 'createdAt'])
+        && data.keys().hasOnly(['name', 'email', 'phone', 'subject', 'message', 'status', 'createdAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && isOptString(data, 'email', 160)
+        && isOptString(data, 'phone', 20)
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 160
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 1500
+        && data.status in ['new', 'reviewed', 'resolved']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['farmerId', 'farmerName', 'buyerId', 'buyerName', 'rating', 'comment', 'createdAt'])
+        && data.keys().hasOnly(['farmerId', 'farmerName', 'buyerId', 'buyerName', 'rating', 'comment', 'cropName', 'createdAt'])
+        && isValidId(data.farmerId)
+        && data.farmerName is string && data.farmerName.size() >= 1 && data.farmerName.size() <= 140
+        && isValidId(data.buyerId)
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 140
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() >= 2 && data.comment.size() <= 800
+        && isOptString(data, 'cropName', 100)
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Admins registry (read own, write disallowed from client)
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // Users (Private account metadata - no self-assigned admin role)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId
+        && isValidUser(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().role in ['farmer', 'buyer']
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isSignedIn() && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (
+          isAdmin() ||
+          (request.auth.uid == userId
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'language', 'onboardingComplete', 'updatedAt']))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // Isolated PII Contacts
+    match /privateContacts/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId
+        && isValidPrivateContact(incoming())
+        && incoming().ownerId == request.auth.uid
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isVerifiedUser() && isValidId(userId)
+        && isValidPrivateContact(incoming())
+        && incoming().ownerId == existing().ownerId
+        && isValidTimestamp(incoming().updatedAt)
+        && (isAdmin() || (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'email', 'fullAddress', 'updatedAt'])));
+      allow delete: if isAdmin();
+    }
+
+    // Unique Phone Index (one mobile number per account)
+    match /phoneIndex/{phoneKey} {
+      allow get: if isSignedIn() && isValidId(phoneKey) && (resource == null || resource.data.ownerId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isValidId(phoneKey)
+        && isValidPhoneIndex(incoming())
+        && incoming().ownerId == request.auth.uid
+        && isValidTimestamp(incoming().createdAt);
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // Public non-PII Farmer Discovery Profiles
+    match /farmerProfiles/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if true;
+      allow create: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId
+        && isValidFarmerProfile(incoming())
+        && incoming().ownerId == request.auth.uid
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isVerifiedUser() && isValidId(userId)
+        && isValidFarmerProfile(incoming())
+        && incoming().ownerId == existing().ownerId
+        && isValidTimestamp(incoming().updatedAt)
+        && (isAdmin() || (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'farmName', 'village', 'district', 'state', 'totalAcres', 'farmingMethod', 'primaryCrops', 'publicPhone', 'publicAddress', 'bio', 'updatedAt'])));
+      allow delete: if isAdmin();
+    }
+
+    // Public non-PII Buyer Discovery Profiles
+    match /buyerProfiles/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if true;
+      allow create: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId
+        && isValidBuyerProfile(incoming())
+        && incoming().ownerId == request.auth.uid
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isVerifiedUser() && isValidId(userId)
+        && isValidBuyerProfile(incoming())
+        && incoming().ownerId == existing().ownerId
+        && isValidTimestamp(incoming().updatedAt)
+        && (isAdmin() || (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'businessName', 'buyerType', 'district', 'state', 'purchasePurpose', 'preferredCrops', 'publicPhone', 'publicAddress', 'bio', 'updatedAt'])));
+      allow delete: if isAdmin();
+    }
+
+    // Private Farmer Lands
+    match /lands/{landId} {
+      allow get: if isSignedIn() && isValidId(landId) && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(landId)
+        && isValidLand(incoming())
+        && incoming().ownerId == request.auth.uid
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isVerifiedUser() && isValidId(landId)
+        && isValidLand(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'acres', 'soilType', 'waterSource', 'irrigationType', 'district', 'village', 'soilPh', 'updatedAt'])));
+      allow delete: if isVerifiedUser() && isValidId(landId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Private Farmer Crops
+    match /crops/{cropId} {
+      allow get: if isSignedIn() && isValidId(cropId) && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(cropId)
+        && isValidCrop(incoming())
+        && incoming().ownerId == request.auth.uid
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isVerifiedUser() && isValidId(cropId)
+        && isValidCrop(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['landId', 'cropName', 'variety', 'stage', 'sowingDate', 'expectedHarvestDate', 'areaAcres', 'expectedYieldKg', 'healthStatus', 'notes', 'updatedAt'])));
+      allow delete: if isVerifiedUser() && isValidId(cropId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Private Soil Reports
+    match /soilReports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(reportId)
+        && isValidSoilReport(incoming())
+        && incoming().ownerId == request.auth.uid
+        && isValidTimestamp(incoming().createdAt);
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(reportId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Private Farm Expenses
+    match /expenses/{expenseId} {
+      allow get: if isSignedIn() && isValidId(expenseId) && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(expenseId)
+        && isValidExpense(incoming())
+        && incoming().ownerId == request.auth.uid
+        && isValidTimestamp(incoming().createdAt);
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(expenseId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Public non-PII Marketplace Listings
+    match /listings/{listingId} {
+      allow get: if isValidId(listingId);
+      allow list: if true;
+      allow create: if isVerifiedUser() && isValidId(listingId)
+        && isValidListing(incoming())
+        && incoming().farmerId == request.auth.uid
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isVerifiedUser() && isValidId(listingId)
+        && isValidListing(incoming())
+        && incoming().farmerId == existing().farmerId
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (isAdmin() || (existing().farmerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['cropName', 'variety', 'category', 'quantityKg', 'pricePerKg', 'district', 'state', 'expectedHarvestDate', 'qualityGrade', 'organic', 'imageKey', 'description', 'status', 'updatedAt'])));
+      allow delete: if isVerifiedUser() && isValidId(listingId) && (existing().farmerId == request.auth.uid || isAdmin());
+    }
+
+    // Public non-PII Buyer Requirements
+    match /buyerRequirements/{reqId} {
+      allow get: if isValidId(reqId);
+      allow list: if true;
+      allow create: if isVerifiedUser() && isValidId(reqId)
+        && isValidBuyerRequirement(incoming())
+        && incoming().buyerId == request.auth.uid
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isVerifiedUser() && isValidId(reqId)
+        && isValidBuyerRequirement(incoming())
+        && incoming().buyerId == existing().buyerId
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (isAdmin() || (existing().buyerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['cropName', 'quantityKg', 'maxPricePerKg', 'deliveryLocation', 'neededByDate', 'notes', 'status', 'updatedAt'])));
+      allow delete: if isVerifiedUser() && isValidId(reqId) && (existing().buyerId == request.auth.uid || isAdmin());
+    }
+
+    // Two-party Trade Offers
+    match /offers/{offerId} {
+      allow get: if isSignedIn() && isValidId(offerId) && (resource.data.farmerId == request.auth.uid || resource.data.buyerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.farmerId == request.auth.uid || resource.data.buyerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(offerId)
+        && isValidOffer(incoming())
+        && incoming().buyerId == request.auth.uid
+        && incoming().status == 'pending'
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isVerifiedUser() && isValidId(offerId)
+        && isValidOffer(incoming())
+        && incoming().farmerId == existing().farmerId
+        && incoming().buyerId == existing().buyerId
+        && incoming().listingId == existing().listingId
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (
+          isAdmin() ||
+          ((existing().status in ['pending', 'countered']) && (
+            (existing().farmerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'pricePerKg', 'totalAmount', 'message', 'updatedAt'])) ||
+            (existing().buyerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['quantityKg', 'pricePerKg', 'totalAmount', 'transportEstimate', 'message', 'status', 'updatedAt']))
+          ))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // Two-party Video Call Requests
+    match /videoCalls/{callId} {
+      allow get: if isSignedIn() && isValidId(callId) && (resource.data.farmerId == request.auth.uid || resource.data.buyerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.farmerId == request.auth.uid || resource.data.buyerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(callId)
+        && isValidVideoCall(incoming())
+        && (incoming().farmerId == request.auth.uid || incoming().buyerId == request.auth.uid)
+        && incoming().status == 'requested'
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isVerifiedUser() && isValidId(callId)
+        && isValidVideoCall(incoming())
+        && incoming().farmerId == existing().farmerId
+        && incoming().buyerId == existing().buyerId
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (isAdmin() || ((existing().farmerId == request.auth.uid || existing().buyerId == request.auth.uid) && incoming().diff(existing()).affectedKeys().hasOnly(['scheduledFor', 'status', 'notes', 'updatedAt'])));
+      allow delete: if isAdmin();
+    }
+
+    // Two-party Digital Agreements
+    match /agreements/{agreementId} {
+      allow get: if isSignedIn() && isValidId(agreementId) && (resource.data.farmerId == request.auth.uid || resource.data.buyerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.farmerId == request.auth.uid || resource.data.buyerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(agreementId)
+        && isValidAgreement(incoming())
+        && (incoming().farmerId == request.auth.uid || incoming().buyerId == request.auth.uid)
+        && incoming().status in ['draft', 'awaiting_signatures']
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isVerifiedUser() && isValidId(agreementId)
+        && isValidAgreement(incoming())
+        && incoming().farmerId == existing().farmerId
+        && incoming().buyerId == existing().buyerId
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (
+          isAdmin() ||
+          ((existing().status in ['draft', 'awaiting_signatures', 'active']) && (
+            (existing().farmerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['farmerAccepted', 'status', 'updatedAt'])) ||
+            (existing().buyerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['buyerAccepted', 'status', 'updatedAt']))
+          ))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // Two-party Advance Payment Intent Records
+    match /payments/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) && (resource.data.farmerId == request.auth.uid || resource.data.buyerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.farmerId == request.auth.uid || resource.data.buyerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().buyerId == request.auth.uid
+        && incoming().status in ['awaiting_gateway', 'pending_verification']
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isVerifiedUser() && isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().farmerId == existing().farmerId
+        && incoming().buyerId == existing().buyerId
+        && incoming().agreementId == existing().agreementId
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (isAdmin() || (existing().buyerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['referenceNote', 'status', 'updatedAt'])));
+      allow delete: if isAdmin();
+    }
+
+    // Two-party Trade Orders
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (resource.data.farmerId == request.auth.uid || resource.data.buyerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.farmerId == request.auth.uid || resource.data.buyerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(orderId)
+        && isValidOrder(incoming())
+        && (incoming().farmerId == request.auth.uid || incoming().buyerId == request.auth.uid)
+        && incoming().trackingStep == 'confirmed'
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isVerifiedUser() && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().farmerId == existing().farmerId
+        && incoming().buyerId == existing().buyerId
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (
+          isAdmin() ||
+          ((existing().trackingStep != 'delivered') && (existing().farmerId == request.auth.uid || existing().buyerId == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['trackingStep', 'notes', 'updatedAt']))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // User Notifications
+    match /notifications/{notifId} {
+      allow get: if isSignedIn() && isValidId(notifId) && (resource.data.recipientId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.recipientId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(notifId)
+        && isValidNotification(incoming())
+        && incoming().read == false
+        && isValidTimestamp(incoming().createdAt);
+      allow update: if isSignedIn() && isValidId(notifId)
+        && isValidNotification(incoming())
+        && incoming().recipientId == existing().recipientId
+        && incoming().createdAt == existing().createdAt
+        && (isAdmin() || (existing().recipientId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['read'])));
+      allow delete: if isSignedIn() && isValidId(notifId) && (existing().recipientId == request.auth.uid || isAdmin());
+    }
+
+    // Contact Us Submissions (public create, admin read/update)
+    match /contactMessages/{msgId} {
+      allow get: if isAdmin() && isValidId(msgId);
+      allow list: if isAdmin();
+      allow create: if isValidId(msgId)
+        && isValidContactMessage(incoming())
+        && incoming().status == 'new'
+        && isValidTimestamp(incoming().createdAt);
+      allow update: if isAdmin() && isValidId(msgId)
+        && isValidContactMessage(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isAdmin();
+    }
+
+    // Public Buyer-to-Farmer Reviews
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if true;
+      allow create: if isVerifiedUser() && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().buyerId == request.auth.uid
+        && isValidTimestamp(incoming().createdAt);
+      allow update: if false;
+      allow delete: if isAdmin() || (isVerifiedUser() && isValidId(reviewId) && existing().buyerId == request.auth.uid);
+    }
+
+    // Health check document for connection verification
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+  }
+}

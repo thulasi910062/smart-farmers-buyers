@@ -1,0 +1,6 @@
+{
+  "name": "SMART FARMER",
+  "description": "Farm Smart. Trade Direct. Build Trust. AI-powered agricultural platform with Gemini crop guidance, soil analysis, bilingual English and Telugu voice assistant, direct farmer-to-buyer marketplace, and Firebase cloud backend.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
